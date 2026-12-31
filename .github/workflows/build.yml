@@ -1,0 +1,188 @@
+name: Code 3D APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p obj out a
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="c3d.editor">
+          <application android:label="Code 3D&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;&#8203;" android:theme="@android:style/Theme.Material.NoActionBar">
+          <activity android:name="c3d.Main" android:exported="true" android:configChanges="orientation|screenSize">
+          <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+          </activity></application></manifest>
+          EOF
+          cat > Main.java <<'EOF'
+          package c3d;
+          import android.app.*;import android.os.*;import android.view.*;import android.widget.*;
+          import android.graphics.*;import android.content.*;import android.opengl.*;import android.text.TextUtils;
+          import javax.microedition.khronos.opengles.GL10;
+          import javax.microedition.khronos.egl.EGLConfig;
+          import java.util.*;import java.nio.*;import java.io.*;
+
+          import java.util.zip.*;import java.security.*;import java.security.cert.X509Certificate;
+          import android.security.keystore.*;import com.android.apksig.ApkSigner;
+          public class Main extends Activity{
+          static final String[] B={"Ao iniciar","Sempre","Ao tocar","Criar|nome|cubo/piramide/plano/modelo|x|y|z","Cor|nome|#RRGGBB","Textura|nome|textura","Posicao|nome|x|y|z","Mover|nome|x|y|z","Girar|nome|x|y|z","Escala|nome|x|y|z","Apagar|nome","Camera|x|y|z","Variavel|nome|valor","Se|condicao","Se colide|a|b","Repetir|vezes","Fim","HUD|id|texto {var}|x%|y%"};
+          static final int[] PAL={0xff222222,0xffe53935,0xff43a047,0xff1e88e5,0xfffdd835,0xff8e24aa,0xffffffff,0xff6d4c41};
+          static final float[][] CUBE={{-1,-1,1,1,-1,1,1,1,1,-1,1,1},{-1,1,1,1,1,1,1,1,-1,-1,1,-1},{1,-1,1,1,-1,-1,1,1,-1,1,1,1},{-1,-1,-1,-1,-1,1,-1,1,1,-1,1,-1},{1,-1,-1,-1,-1,-1,-1,1,-1,1,1,-1},{-1,-1,-1,1,-1,-1,1,-1,1,-1,-1,1}};
+          static final float[][] PIR={{-1,-1,1,1,-1,1,0,1,0},{1,-1,1,1,-1,-1,0,1,0},{1,-1,-1,-1,-1,-1,0,1,0},{-1,-1,-1,-1,-1,1,0,1,0},{-1,-1,-1,1,-1,-1,1,-1,1,-1,-1,1}};
+          static final float[][] PLANO={{-1,0,1,1,0,1,1,0,-1,-1,0,-1}};
+          static class O{String shape,tex;float x,y,z,rx,ry,rz,sx=1,sy=1,sz=1;int color=-1;}
+          ArrayList<String> p=new ArrayList<>();
+          final LinkedHashMap<String,O> objs=new LinkedHashMap<>();
+          HashMap<String,Float> v=new HashMap<>();
+          LinkedHashMap<String,String[]> hud=new LinkedHashMap<>();
+          float cx,cy,cz;boolean playing,tapped,isGame;Handler h=new Handler();String s;int q;
+
+          protected void onCreate(Bundle b){super.onCreate(b);
+          try{BufferedReader r=new BufferedReader(new InputStreamReader(getAssets().open("game.c3d")));String l;while((l=r.readLine())!=null)p.add(l.trim());isGame=true;play();}
+          catch(IOException e){String d=getPreferences(0).getString("p","Ao iniciar\nCriar|j|cubo|0|0|0\nCor|j|#1e88e5\nVariavel|pontos|0\nAo tocar\nVariavel|pontos|pontos+1\nSempre\nGirar|j|0|2|0\nHUD|a|Pontos: {pontos}|5|8");p.addAll(Arrays.asList(d.split("\n")));editor();}}
+
+          LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
+          void btn(ViewGroup g,String t,int c,Runnable r){Button b=new Button(this);b.setText(t);b.setAllCaps(false);b.setTextColor(-1);b.setBackgroundColor(c);b.setOnClickListener(x->r.run());g.addView(b);}
+          void msg(String t){Toast.makeText(this,t,0).show();}
+          int idx(String l){String t=l.split("\\|")[0];for(int i=0;i<B.length;i++)if(B[i].split("\\|")[0].equals(t))return i;return 0;}
+
+          void editor(){playing=false;h.removeCallbacksAndMessages(null);
+          getPreferences(0).edit().putString("p",TextUtils.join("\n",p)).apply();
+          LinearLayout root=col(),bar=new LinearLayout(this),list=col();
+          btn(bar,"+ Bloco",0xff444444,()->{String[] n=new String[B.length];for(int i=0;i<n.length;i++)n[i]=B[i].split("\\|")[0];new AlertDialog.Builder(this).setItems(n,(d,i)->edit(p.size(),B[i],true)).show();});
+          btn(bar,"Textura",0xff555555,()->paint("@T",8));
+          btn(bar,"Modelo 3D",0xff444444,()->paint("@M",5));
+          btn(bar,"Jogar",0xff2e7d32,()->play());
+          btn(bar,"Exportar",0xff555555,()->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("game",TextUtils.join("\n",p)));msg("Jogo copiado");});
+          btn(bar,"Gerar APK",0xffef6c00,()->askName());
+          btn(bar,"Importar",0xff444444,()->{ClipData c=((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();String t=c==null?"":""+c.getItemAt(0).getText();if(t.startsWith("@")||t.startsWith("Ao ")){p.clear();p.addAll(Arrays.asList(t.split("\n")));editor();}else msg("Copie um projeto antes");});
+          for(int i=0;i<p.size();i++){String l=p.get(i);if(l.startsWith("@"))continue;int n=i,k=idx(l);
+          btn(list,l.replace("|","  "),k<3?0xffef6c00:k<12?0xff1565c0:k<13?0xffc62828:k<17?0xff6a1b9a:0xff00695c,()->edit(n,p.get(n),false));}
+          HorizontalScrollView hs=new HorizontalScrollView(this);hs.addView(bar);ScrollView sv=new ScrollView(this);sv.addView(list);
+          root.addView(hs);root.addView(sv);setContentView(root);}
+
+          void askName(){EditText e=new EditText(this);e.setHint("nome do jogo");
+          new AlertDialog.Builder(this).setView(e).setPositiveButton("Gerar",(a,b)->{String t=e.getText().toString().trim();try{build(t.isEmpty()?"Meu Jogo":t);}catch(Exception x){msg("Erro: "+x);}}).show();}
+          void build(String name)throws Exception{
+          if(name.length()>24)name=name.substring(0,24);
+          long k=name.hashCode()&0xffffffffL;String pkg="c3d.";for(int i=0;i<6;i++){pkg+=(char)('a'+k%26);k/=26;}
+          String label=name,old="Code 3D";while(label.length()<24)label+="\u200B";while(old.length()<24)old+="\u200B";
+          File tmp=new File(getCacheDir(),"u.apk"),out=new File(getCacheDir(),"s.apk");
+          try(ZipFile in=new ZipFile(getApplicationInfo().sourceDir);ZipOutputStream z=new ZipOutputStream(new FileOutputStream(tmp))){
+          for(ZipEntry e:Collections.list(in.entries())){String n=e.getName();if(n.startsWith("META-INF/")||n.startsWith("assets/"))continue;
+          byte[] d=bytes(in.getInputStream(e));
+          if(n.equals("AndroidManifest.xml"))d=swap(swap(d,"c3d.editor",pkg),old,label);
+          put(z,n,d,e.getMethod());}
+          put(z,"assets/game.c3d",TextUtils.join("\n",p).getBytes("UTF-8"),ZipEntry.DEFLATED);}
+          KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+          if(!ks.containsAlias("c3d")){KeyPairGenerator g=KeyPairGenerator.getInstance("RSA","AndroidKeyStore");
+          g.initialize(new KeyGenParameterSpec.Builder("c3d",KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA512).setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1).setKeySize(2048).build());g.generateKeyPair();}
+          ApkSigner.SignerConfig sc=new ApkSigner.SignerConfig.Builder("c3d",(PrivateKey)ks.getKey("c3d",null),Collections.singletonList((X509Certificate)ks.getCertificate("c3d"))).build();
+          new ApkSigner.Builder(Collections.singletonList(sc)).setInputApk(tmp).setOutputApk(out).setMinSdkVersion(26).setV1SigningEnabled(false).setV2SigningEnabled(true).setV3SigningEnabled(false).setV4SigningEnabled(false).build().sign();
+          startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/vnd.android.package-archive").putExtra(Intent.EXTRA_TITLE,name+".apk"),1);}
+          protected void onActivityResult(int r,int c,Intent d){if(r==1&&c==RESULT_OK)try(OutputStream o=getContentResolver().openOutputStream(d.getData())){o.write(bytes(new FileInputStream(new File(getCacheDir(),"s.apk"))));msg("APK salvo. Abra em Arquivos para instalar");}catch(Exception x){msg("Erro: "+x);}}
+          static byte[] bytes(InputStream i)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[8192];for(int n;(n=i.read(b))>0;)o.write(b,0,n);i.close();return o.toByteArray();}
+          static void put(ZipOutputStream z,String n,byte[] d,int m)throws IOException{ZipEntry e=new ZipEntry(n);e.setMethod(m);if(m==ZipEntry.STORED){CRC32 c=new CRC32();c.update(d);e.setSize(d.length);e.setCompressedSize(d.length);e.setCrc(c.getValue());}z.putNextEntry(e);z.write(d);z.closeEntry();}
+          static byte[] swap(byte[] d,String a,String b)throws IOException{byte[] x=a.getBytes("UTF-16LE"),y=b.getBytes("UTF-16LE");
+          for(int i=0;i+x.length<=d.length;i++)if(Arrays.equals(Arrays.copyOfRange(d,i,i+x.length),x)){System.arraycopy(y,0,d,i,y.length);return d;}
+          throw new IOException("manifesto sem "+a);}
+          void edit(int n,String line,boolean add){
+          String[] spec=B[idx(line)].split("\\|"),val=line.split("\\|",-1);
+          LinearLayout box=col();EditText[] e=new EditText[spec.length-1];
+          for(int i=0;i<e.length;i++){e[i]=new EditText(this);e[i].setHint(spec[i+1]);if(!add&&i+1<val.length)e[i].setText(val[i+1]);box.addView(e[i]);}
+          AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle(spec[0]).setView(box).setPositiveButton("OK",(a,b)->{String t=spec[0];for(EditText x:e)t+="|"+x.getText().toString().trim();if(add)p.add(t);else p.set(n,t);editor();});
+          if(!add)d.setNegativeButton("Apagar",(a,b)->{p.remove(n);editor();}).setNeutralButton("Subir",(a,b)->{if(n>0)Collections.swap(p,n,n-1);editor();});
+          d.show();}
+
+          void paint(String type,int size){
+          LinearLayout box=col(),pal=new LinearLayout(this);EditText name=new EditText(this);name.setHint("nome");
+          char[] data=new char[size==8?64:125];Arrays.fill(data,'0');int[] st={1,0};
+          View grid=new View(this){Paint k=new Paint();
+          protected void onDraw(Canvas c){float w=getWidth()/(float)size;for(int i=0;i<size*size;i++){k.setColor(PAL[data[st[1]*size*size+i]-'0']);c.drawRect(i%size*w+2,i/size*w+2,(i%size+1)*w-2,(i/size+1)*w-2,k);}}
+          public boolean onTouchEvent(MotionEvent m){int w=getWidth()/size,x=(int)m.getX()/w,y=(int)m.getY()/w;if(x>=0&&y>=0&&x<size&&y<size){data[st[1]*size*size+y*size+x]=(char)('0'+st[0]);invalidate();}return true;}};
+          for(int i=0;i<8;i++){int c=i;View z=new View(this);z.setBackgroundColor(PAL[i]);z.setOnClickListener(x->st[0]=c);pal.addView(z,new LinearLayout.LayoutParams(0,100,1));}
+          int w=getResources().getDisplayMetrics().widthPixels*7/10;
+          box.addView(name);box.addView(pal);box.addView(grid,new LinearLayout.LayoutParams(w,w));
+          if(size==5)btn(box,"Próxima camada",0xff444444,()->{st[1]=(st[1]+1)%5;msg("Camada "+(st[1]+1));grid.invalidate();});
+          ScrollView sv=new ScrollView(this);sv.addView(box);
+          new AlertDialog.Builder(this).setView(sv).setPositiveButton("Salvar",(a,b)->{p.add(0,type+"|"+name.getText()+"|"+new String(data));editor();}).show();}
+
+          void play(){objs.clear();v.clear();hud.clear();cx=0;cy=4;cz=8;playing=true;tapped=false;
+          v.put("tx",0f);v.put("ty",0f);v.put("toque",0f);
+          FrameLayout f=new FrameLayout(this);GLSurfaceView g=new GLSurfaceView(this);g.setRenderer(new Ren());
+          View o=new View(this){Paint k=new Paint();
+          protected void onDraw(Canvas c){k.setColor(-1);k.setTextSize(getHeight()/30f);k.setShadowLayer(4,2,2,0xff000000);for(String[] t:hud.values())c.drawText(t[0],Float.parseFloat(t[1])*getWidth()/100,Float.parseFloat(t[2])*getHeight()/100,k);}};
+          o.setOnTouchListener((w,m)->{int a=m.getAction();v.put("tx",m.getX()*100/w.getWidth());v.put("ty",m.getY()*100/w.getHeight());v.put("toque",a==1||a==3?0f:1f);if(a==0)tapped=true;return true;});
+          f.addView(g);f.addView(o);setContentView(f);exec("Ao iniciar");
+          h.post(new Runnable(){public void run(){if(!playing)return;exec("Sempre");if(tapped){exec("Ao tocar");tapped=false;}o.invalidate();h.postDelayed(this,33);}});}
+
+          public void onBackPressed(){if(playing&&!isGame)editor();else super.onBackPressed();}
+          void exec(String ev){synchronized(objs){for(int i=0;i<p.size();i++)if(p.get(i).equals(ev))block(i+1,true);}}
+
+          int block(int i,boolean on){
+          for(;i<p.size();i++){String[] a=p.get(i).split("\\|",-1);if(a[0].equals("Fim"))break;int k=idx(a[0]);if(k<3)return p.size();
+          try{
+          if(k==13){i=block(i+1,on&&n(a[1])!=0);continue;}
+          if(k==14){O m=objs.get(a[1]),t=objs.get(a[2]);boolean hit=m!=null&&t!=null&&Math.abs(m.x-t.x)<(m.sx+t.sx)/2&&Math.abs(m.y-t.y)<(m.sy+t.sy)/2&&Math.abs(m.z-t.z)<(m.sz+t.sz)/2;i=block(i+1,on&&hit);continue;}
+          if(k==15){int times=on?(int)Math.min(n(a[1]),500):0,end=block(i+1,false);for(int r=0;r<times;r++)block(i+1,true);i=end;continue;}
+          if(!on)continue;
+          O o=objs.get(a[1]);
+          if(k==3){o=new O();o.shape=a[2];o.x=n(a[3]);o.y=n(a[4]);o.z=n(a[5]);objs.put(a[1],o);}
+          else if(k==4)o.color=Color.parseColor(a[2]);
+          else if(k==5)o.tex=a[2];
+          else if(k==6){o.x=n(a[2]);o.y=n(a[3]);o.z=n(a[4]);}
+          else if(k==7){o.x+=n(a[2]);o.y+=n(a[3]);o.z+=n(a[4]);}
+          else if(k==8){o.rx+=n(a[2]);o.ry+=n(a[3]);o.rz+=n(a[4]);}
+          else if(k==9){o.sx=n(a[2]);o.sy=n(a[3]);o.sz=n(a[4]);}
+          else if(k==10)objs.remove(a[1]);
+          else if(k==11){cx=n(a[1]);cy=n(a[2]);cz=n(a[3]);}
+          else if(k==12)v.put(a[1],n(a[2]));
+          else if(k==17){String t=a[2];for(String key:v.keySet())t=t.replace("{"+key+"}",""+Math.round(v.get(key)));hud.put(a[1],new String[]{t,""+n(a[3]),""+n(a[4])});}
+          }catch(Exception e){}
+          }return i;}
+
+          float n(String x){s=x.replace(" ","");q=0;try{return or();}catch(Exception e){return 0;}}
+          boolean eat(char c){if(q<s.length()&&s.charAt(q)==c){q++;return true;}return false;}
+          float or(){float a=and();while(eat('|')){float b=and();a=a!=0||b!=0?1:0;}return a;}
+          float and(){float a=cmp();while(eat('&')){float b=cmp();a=a!=0&&b!=0?1:0;}return a;}
+          float cmp(){float a=sum();if(eat('<'))return a<sum()?1:0;if(eat('>'))return a>sum()?1:0;if(eat('='))return a==sum()?1:0;return a;}
+          float sum(){float a=mul();for(;;)if(eat('+'))a+=mul();else if(eat('-'))a-=mul();else return a;}
+          float mul(){float a=un();for(;;)if(eat('*'))a*=un();else if(eat('/'))a/=un();else return a;}
+          float un(){if(eat('-'))return -un();if(eat('(')){float a=or();eat(')');return a;}
+          int b=q;while(q<s.length()&&(Character.isLetterOrDigit(s.charAt(q))||s.charAt(q)=='.'||s.charAt(q)=='_'))q++;String w=s.substring(b,q);
+          if(eat('(')){float a=or();eat(')');double r=w.equals("sin")?Math.sin(Math.toRadians(a)):w.equals("cos")?Math.cos(Math.toRadians(a)):w.equals("abs")?Math.abs(a):w.equals("sqrt")?Math.sqrt(a):w.equals("rnd")?Math.random()*a:0;return (float)r;}
+          return v.containsKey(w)?v.get(w):Float.parseFloat(w);}
+
+          static FloatBuffer buf(float[] a){FloatBuffer b=ByteBuffer.allocateDirect(a.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();b.put(a);b.position(0);return b;}
+
+          class Ren implements GLSurfaceView.Renderer{
+          HashMap<String,Integer> tx=new HashMap<>();FloatBuffer uv=buf(new float[]{0,1,1,1,1,0,0,0});
+          public void onSurfaceCreated(GL10 g,EGLConfig c){g.glEnable(GL10.GL_DEPTH_TEST);g.glClearColor(.4f,.7f,1,1);g.glEnableClientState(GL10.GL_VERTEX_ARRAY);g.glEnableClientState(GL10.GL_TEXTURE_COORD_ARRAY);
+          for(String l:p)if(l.startsWith("@T|")){String[] a=l.split("\\|");Bitmap m=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888);for(int i=0;i<64;i++)m.setPixel(i%8,i/8,PAL[a[2].charAt(i)-'0']);
+          int[] id=new int[1];g.glGenTextures(1,id,0);g.glBindTexture(GL10.GL_TEXTURE_2D,id[0]);g.glTexParameterf(GL10.GL_TEXTURE_2D,GL10.GL_TEXTURE_MIN_FILTER,GL10.GL_NEAREST);g.glTexParameterf(GL10.GL_TEXTURE_2D,GL10.GL_TEXTURE_MAG_FILTER,GL10.GL_NEAREST);GLUtils.texImage2D(GL10.GL_TEXTURE_2D,0,m,0);tx.put(a[1],id[0]);}}
+          public void onSurfaceChanged(GL10 g,int w,int ht){g.glViewport(0,0,w,ht);g.glMatrixMode(GL10.GL_PROJECTION);g.glLoadIdentity();GLU.gluPerspective(g,60,(float)w/ht,.1f,200);g.glMatrixMode(GL10.GL_MODELVIEW);}
+          void draw(GL10 g,float[][] f,int c){for(int i=0;i<f.length;i++){float k=(1-i*.08f)/255;g.glColor4f(Color.red(c)*k,Color.green(c)*k,Color.blue(c)*k,1);g.glVertexPointer(3,GL10.GL_FLOAT,0,buf(f[i]));g.glTexCoordPointer(2,GL10.GL_FLOAT,0,uv);g.glDrawArrays(GL10.GL_TRIANGLE_FAN,0,f[i].length/3);}}
+          public void onDrawFrame(GL10 g){g.glClear(GL10.GL_COLOR_BUFFER_BIT|GL10.GL_DEPTH_BUFFER_BIT);g.glLoadIdentity();GLU.gluLookAt(g,cx,cy,cz,0,0,0,0,1,0);
+          synchronized(objs){for(O o:objs.values()){g.glPushMatrix();g.glTranslatef(o.x,o.y,o.z);g.glRotatef(o.rx,1,0,0);g.glRotatef(o.ry,0,1,0);g.glRotatef(o.rz,0,0,1);g.glScalef(o.sx,o.sy,o.sz);
+          Integer t=tx.get(o.tex);if(t!=null){g.glEnable(GL10.GL_TEXTURE_2D);g.glBindTexture(GL10.GL_TEXTURE_2D,t);}else g.glDisable(GL10.GL_TEXTURE_2D);
+          float[][] f=o.shape.equals("cubo")?CUBE:o.shape.equals("piramide")?PIR:o.shape.equals("plano")?PLANO:null;
+          if(f!=null){g.glScalef(.5f,.5f,.5f);draw(g,f,o.color);}
+          else for(String l:p)if(l.startsWith("@M|"+o.shape+"|")){String d=l.split("\\|")[2];for(int i=0;i<125;i++)if(d.charAt(i)!='0'){g.glPushMatrix();g.glTranslatef((i%5-2)*.2f,(2-i/5%5)*.2f,(i/25-2)*.2f);g.glScalef(.1f,.1f,.1f);draw(g,CUBE,PAL[d.charAt(i)-'0']);g.glPopMatrix();}break;}
+          g.glPopMatrix();}}}}scri
+          EOF
+          SDK=$ANDROID_HOME
+          $SDK/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          BT=$SDK/build-tools/34.0.0
+          PL=$SDK/platforms/android-34/android.jar
+          if [ -f game.c3d ]; then cp game.c3d a/; sed -i 's/c3d.editor/c3d.jogo/; s/Code 3D/Meu Jogo/' AndroidManifest.xml; fi
+          $BT/aapt2 link -o base.apk -I $PL --manifest AndroidManifest.xml -A a --min-sdk-version 26 --target-sdk-version 34 --version-code 1 --version-name 1.0
+          javac -encoding UTF-8 -source 8 -target 8 -classpath $PL:$BT/lib/apksigner.jar -d obj Main.java
+          $BT/d8 --min-api 26 --lib $PL --output out obj/c3d/*.class $BT/lib/apksigner.jar
+          zip -j base.apk out/classes*.dex
+          $BT/zipalign -f 4 base.apk aligned.apk
+          keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias k -keyalg RSA -validity 10000 -dname CN=Code3D
+          $BT/apksigner sign --ks k.jks --ks-pass pass:android --out Code3D.apk aligned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Code3D-apk
+          path: Code3D.apk
