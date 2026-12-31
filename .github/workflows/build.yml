@@ -168,7 +168,7 @@ jobs:
           float[][] f=o.shape.equals("cubo")?CUBE:o.shape.equals("piramide")?PIR:o.shape.equals("plano")?PLANO:null;
           if(f!=null){g.glScalef(.5f,.5f,.5f);draw(g,f,o.color);}
           else for(String l:p)if(l.startsWith("@M|"+o.shape+"|")){String d=l.split("\\|")[2];for(int i=0;i<125;i++)if(d.charAt(i)!='0'){g.glPushMatrix();g.glTranslatef((i%5-2)*.2f,(2-i/5%5)*.2f,(i/25-2)*.2f);g.glScalef(.1f,.1f,.1f);draw(g,CUBE,PAL[d.charAt(i)-'0']);g.glPopMatrix();}break;}
-          g.glPopMatrix();}}}}scri
+          g.glPopMatrix();}}}}}
           EOF
           SDK=$ANDROID_HOME
           $SDK/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0"
